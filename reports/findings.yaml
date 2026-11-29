@@ -31,23 +31,23 @@ data_issues:
     true_levels: 3
 tracking:
   experiment_name: warehouse_picking_g050_mp308
-  best_run_id: c46dd678993b47e6bf48487ccb03195c
+  best_run_id: 1ee1a717ebcc4f74be2592d0dd93157b
   registered_model_name: warehouse_picking_model
   champion_version: 2
 monitoring:
   psi:
-    items_in_order: 0.0365
-    aisle_distance_m: 0.0502
-    picker_exp_months: 0.0374
-    shelf_height_m: 0.0452
-    shift_hour: 0.0378
-    order_weight_kg: 5.6094
+    items_in_order: 0.07401322232261989
+    aisle_distance_m: 0.04679269383378554
+    picker_exp_months: 0.051516607389559134
+    shelf_height_m: 0.05084724452207428
+    shift_hour: 0.09704532041303898
+    order_weight_kg: 5.60872037840466
   most_drifted_feature: order_weight_kg
   mae_by_group:
-    Evening: 25.8221
-    Morning: 123.7959
-    Night: 24.6502
+    Evening: 25.822094756980853
+    Morning: 123.79592367382972
+    Night: 24.650239060708476
   worst_served_group: Morning
-  mae_v1_on_check: 38.2453
-  mae_v2_on_check: 22.2059
+  mae_v1_on_check: 38.24527252944559
+  mae_v2_on_check: 22.20594955412867
   decision: promote
