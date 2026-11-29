@@ -6,7 +6,9 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -70,13 +72,22 @@ class PredictResponse(BaseModel):
 
 
 class ServiceState:
-    """Holds the loaded champion model and the project configuration."""
+    """Holds the loaded champion model, project config, and runtime counters."""
 
     def __init__(self, model: Any | None = None, params: dict | None = None) -> None:
         self.params = params or load_params()
         self.model_path = os.getenv("MODEL_PATH", self.params["output"]["model_path"])
         self._model = model
         self.logger = configure_logging()
+        # Thread-safe counter for served predictions (used by /metrics).
+        self._predictions_served: int = 0
+        self._counter_lock = threading.Lock()
+
+    def increment_predictions(self) -> int:
+        """Atomically bump the counter and return the new total."""
+        with self._counter_lock:
+            self._predictions_served += 1
+            return self._predictions_served
 
     @property
     def model(self) -> Any:
@@ -89,6 +100,22 @@ class ServiceState:
         return self._model
 
 
+def _normalise_text_fields(payload: dict) -> dict:
+    """Normalise free-text categorical fields before they reach the ML pipeline.
+
+    Training normalised zone_type to lowercase and shift to title-case.
+    Applying the same transformation here ensures that client inputs such as
+    ``AMBIENT``, ``ambient``, ``  Morning  `` or ``NIGHT`` map correctly
+    through the fitted OneHotEncoder rather than being silently zeroed via
+    ``handle_unknown='ignore'``.
+    """
+    if "zone_type" in payload and isinstance(payload["zone_type"], str):
+        payload["zone_type"] = payload["zone_type"].strip().lower()
+    if "shift" in payload and isinstance(payload["shift"], str):
+        payload["shift"] = payload["shift"].strip().title()
+    return payload
+
+
 def create_app(model: Any | None = None, params: dict | None = None) -> FastAPI:
     """Build the FastAPI application (a model can be injected for tests)."""
     state = ServiceState(model=model, params=params)
@@ -98,26 +125,43 @@ def create_app(model: Any | None = None, params: dict | None = None) -> FastAPI:
     def health() -> dict:
         return {"status": "ok", "model_ready": Path(state.model_path).exists() or state._model is not None}
 
+    @app.get("/metrics")
+    def metrics() -> dict:
+        """Return lightweight operational metrics for observability dashboards and K8s probes."""
+        return {
+            "status": "ok",
+            "model": Path(state.model_path).name,
+            "predictions_served": state._predictions_served,
+        }
+
     @app.post("/predict", response_model=PredictResponse)
     def predict(request: PredictRequest) -> PredictResponse:
         started = time.perf_counter()
+        # Assign a unique ID to every request so distributed log lines can be
+        # correlated across replicas (critical for multi-pod K8s deployments).
+        request_id = str(uuid.uuid4())
         payload = request.model_dump()
+        # Normalise free-text categoricals to match training-time encoding.
+        payload = _normalise_text_fields(payload)
         frame = pd.DataFrame([payload])
         cleaned = clean_dataframe(frame, state.params, is_training=False)
         features = cleaned[get_feature_columns(state.params)]
         prediction = float(state.model.predict(features)[0])
         latency_ms = round((time.perf_counter() - started) * 1000, 2)
 
+        total = state.increment_predictions()
         state.logger.info(
             "prediction",
             extra={
                 "event": {
                     "event": "prediction",
+                    "request_id": request_id,
                     "items_in_order": payload["items_in_order"],
                     "zone_type": payload["zone_type"],
                     "shift": payload["shift"],
                     "prediction": round(prediction, 2),
                     "latency_ms": latency_ms,
+                    "predictions_served_total": total,
                 }
             },
         )

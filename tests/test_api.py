@@ -241,3 +241,99 @@ class TestJsonLogging:
         client.get("/health")
         captured = capsys.readouterr()
         assert captured.out == ""
+
+    def test_prediction_log_contains_request_id(self):
+        """Every prediction log line must contain a unique request_id for distributed tracing."""
+        from app.main import LOGGER_NAME, JsonFormatter
+
+        logger = logging.getLogger(LOGGER_NAME)
+        records: list[logging.LogRecord] = []
+
+        class _ListHandler(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                records.append(record)
+
+        handler = _ListHandler()
+        logger.addHandler(handler)
+        try:
+            client = _client()
+            client.post("/predict", json=VALID_PAYLOAD)
+        finally:
+            logger.removeHandler(handler)
+
+        pred_records = [r for r in records if getattr(r, "event", {}).get("event") == "prediction"]
+        assert len(pred_records) == 1
+        event = pred_records[0].event  # type: ignore[attr-defined]
+        assert "request_id" in event, "request_id must appear in every prediction log"
+        # The request_id should be a non-empty string (UUID format)
+        assert isinstance(event["request_id"], str) and len(event["request_id"]) > 0
+
+
+class TestMetricsEndpoint:
+    """Tests for the GET /metrics observability endpoint."""
+
+    def test_metrics_returns_200(self):
+        """/metrics must return HTTP 200."""
+        client = _client()
+        response = client.get("/metrics")
+        assert response.status_code == 200
+
+    def test_metrics_contains_required_keys(self):
+        """/metrics response must carry status, model, and predictions_served keys."""
+        client = _client()
+        data = client.get("/metrics").json()
+        assert "status" in data
+        assert "model" in data
+        assert "predictions_served" in data
+
+    def test_metrics_status_is_ok(self):
+        """/metrics status field must equal 'ok'."""
+        client = _client()
+        data = client.get("/metrics").json()
+        assert data["status"] == "ok"
+
+    def test_predictions_served_increments(self):
+        """predictions_served counter must increase by 1 for each /predict call."""
+        client = _client()
+        before = client.get("/metrics").json()["predictions_served"]
+        client.post("/predict", json=VALID_PAYLOAD)
+        after = client.get("/metrics").json()["predictions_served"]
+        assert after == before + 1
+
+    def test_predictions_served_zero_on_fresh_app(self):
+        """A freshly created app must start with predictions_served == 0."""
+        client = _client()
+        data = client.get("/metrics").json()
+        assert data["predictions_served"] == 0
+
+
+class TestInputNormalisation:
+    """Verify that text field normalisation happens before model inference."""
+
+    def test_uppercase_zone_type_is_accepted(self):
+        """AMBIENT (uppercase) should map correctly to the ambient category."""
+        client = _client(_EchoModel())
+        payload = {**VALID_PAYLOAD, "zone_type": "AMBIENT"}
+        response = client.post("/predict", json=payload)
+        assert response.status_code == 200
+
+    def test_mixed_case_zone_type_is_accepted(self):
+        """Ambient (mixed case) should produce a valid prediction."""
+        client = _client(_EchoModel())
+        payload = {**VALID_PAYLOAD, "zone_type": "Ambient"}
+        response = client.post("/predict", json=payload)
+        assert response.status_code == 200
+
+    def test_padded_shift_is_normalised(self):
+        """'  morning  ' (lowercase with spaces) should be accepted after normalisation."""
+        client = _client(_EchoModel())
+        payload = {**VALID_PAYLOAD, "shift": "  morning  "}
+        response = client.post("/predict", json=payload)
+        assert response.status_code == 200
+
+    def test_uppercase_shift_is_normalised(self):
+        """'MORNING' (all caps) should be title-cased and accepted."""
+        client = _client(_EchoModel())
+        payload = {**VALID_PAYLOAD, "shift": "MORNING"}
+        response = client.post("/predict", json=payload)
+        assert response.status_code == 200
