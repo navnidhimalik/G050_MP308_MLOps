@@ -1,0 +1,36 @@
+project:
+  group_id: "G050"
+  problem_id: "MP308"
+  package: "mp308"
+
+data:
+  train_path: "data/raw/train.csv"
+  later_path: "data/raw/later.csv"
+  holdout_path: "data/raw/holdout_features.csv"
+
+reports:
+  findings_path: "reports/findings.yaml"
+
+columns:
+  id: "record_id"
+  date: "date"
+  target: "pick_seconds"
+  group: "shift"
+  categorical:
+    - "zone_type"
+    - "shift"
+  numeric:
+    - "items_in_order"
+    - "aisle_distance_m"
+    - "picker_exp_months"
+    - "shelf_height_m"
+    - "shift_hour"
+    - "order_weight_kg"
+
+audit:
+  leakage_corr_threshold: 0.98
+  unit_mixup_candidate_factors: [10, 12, 60, 100, 1000]
+  unit_mixup_tolerance: 0.25
+  sentinel_min_repeats: 10
+  stuck_sensor_min_run: 10
+  target_typo_gap_ratio: 3.0
