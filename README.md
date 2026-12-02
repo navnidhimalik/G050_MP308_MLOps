@@ -11,7 +11,7 @@ This project predicts how many seconds a warehouse order will take to pick at th
 | S24CSEU2805 | Ridit Saxena |
 | S24CSEU2818 | Shikhar Verma |
 | S24CSEU2807 | Md Amaan Haque |
-| S24CSEU0368 | Navnidh Malik |
+| S24CSEU0368 | Navnidhi Malik |
 
 ## Local setup
 
